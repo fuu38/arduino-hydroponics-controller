@@ -1,0 +1,2 @@
+#define SECRET_SSID "TP-Link_1A64"
+#define SECRET_PASS "85364295"
