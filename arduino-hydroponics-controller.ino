@@ -12,7 +12,7 @@
 // 設定・フラグ
 // ==========================================
 // 1にするとセンサー不要のテストモードで動作します
-#define DUMMY_MODE 1
+#define DUMMY_MODE 0
 
 const char ssid[] = SECRET_SSID;
 const char pass[] = SECRET_PASS;
@@ -23,7 +23,7 @@ ArduinoLEDMatrix matrix;
 // ==========================================
 // ハードウェアピン定義
 // ==========================================
-#define RELAY_PIN 8
+// 現在はフロートスイッチのみ（ポット設定で定義）
 
 // ==========================================
 // ポット定義
@@ -36,17 +36,17 @@ struct Pot {
 };
 
 // ポットの数と設定
-#define NUM_POTS 2
+#define NUM_POTS 4
 Pot pots[NUM_POTS] = {
   { 1, "トマト", 2, 0 },
-  { 2, "バジル", 3, 0 }
+  { 2, "バジル", 3, 0 },
+  { 3, "ポット3", 4, 0 },
+  { 4, "ポット4", 5, 0 }
 };
 
 // ==========================================
 // グローバル状態
 // ==========================================
-bool lightState = false;       // 現在のライトON/OFF
-bool autoLightMode = true;     // 自動モードが有効か
 unsigned long lastNtpSync = 0; // 最後にNTPで同期した millis
 
 // NTP設定
@@ -137,9 +137,6 @@ void setup() {
   Serial.begin(115200);
   delay(3000); // シリアルモニタを開くまでの猶予（3秒）
   
-  pinMode(RELAY_PIN, OUTPUT);
-  digitalWrite(RELAY_PIN, LOW); // 初期はOFF
-
   matrix.begin();
   RTC.begin();
 
@@ -193,9 +190,10 @@ bool isPotWaterOk(int index) {
     // ここでは常にOKとして返します（テストしやすくするため）。
     return true; 
   } else {
-    // 水量センサー (フロートスイッチ)
-    // INPUT_PULLUPなので、スイッチON (水あり=GND接点) で LOW になる想定
-    return digitalRead(pots[index].sensorPin) == LOW;
+    // 水量センサー (XKC-Y23A 非接触液面センサー)
+    // テストの結果、水があるときに HIGH になることが分かったため
+    // HIGH = 水あり (正常: true) と判定する
+    return digitalRead(pots[index].sensorPin) == HIGH;
   }
 }
 
@@ -221,16 +219,28 @@ int getMinutesSinceChange(int index) {
 void updateLogic() {
   bool isWaterLow = false;
   bool isTimeExceeded = false;
+  
+  // どのポットが警告対象かを記憶する文字列
+  String lowWaterPots = "";
+  String exceedPots = "";
 
   // 1. 各ポットの警告確認
   for (int i = 0; i < NUM_POTS; i++) {
     bool ok = isPotWaterOk(i);
     int minutes = getMinutesSinceChange(i);
+    
+    // 水不足の場合
     if (!ok) {
       isWaterLow = true;
+      if (lowWaterPots.length() > 0) lowWaterPots += ",";
+      lowWaterPots += String(pots[i].id);
     }
+    
+    // 水替え時期の場合
     if (minutes >= 10080) { // 10080分 = 1週間
       isTimeExceeded = true;
+      if (exceedPots.length() > 0) exceedPots += ",";
+      exceedPots += String(pots[i].id);
     }
   }
 
@@ -240,8 +250,8 @@ void updateLogic() {
     // Webサーバー処理をブロックしすぎないよう、5秒に1回だけスクロールを流す
     if (millis() - lastWarningScroll > 5000) {
       String msg = "  ";
-      if (isWaterLow) msg += "WATER LOW  ";
-      if (isTimeExceeded) msg += "CHANGE WATER  ";
+      if (isWaterLow) msg += "WATER LOW (POT " + lowWaterPots + ")  ";
+      if (isTimeExceeded) msg += "CHANGE WATER (POT " + exceedPots + ")  ";
       
       matrix.beginDraw();
       matrix.stroke(0xFFFFFFFF);
@@ -258,34 +268,7 @@ void updateLogic() {
     matrix.clear();
   }
 
-  // 2. ライトの自動制御 (6:00 - 18:00)
-  RTCTime currentTime;
-  RTC.getTime(currentTime);
-  uint32_t currentHour = currentTime.getHour(); // 0-23
-  
-  bool targetState = (currentHour >= 6 && currentHour < 18);
-  
-  // ダミーモードの場合は、1分ごとにON/OFFを切り替えてテスト
-  if(DUMMY_MODE){
-     targetState = (currentTime.getMinutes() % 2 == 0);
-  }
-  
-  static bool prevTargetState = targetState;
-  
-  // スケジュールが切り替わったタイミング（6時と18時の瞬間）で自動モードに復帰
-  if (targetState != prevTargetState) {
-    prevTargetState = targetState;
-    autoLightMode = true; // 時間が来たら自動復帰
-  }
-
-  if (autoLightMode) {
-    if (lightState != targetState) {
-      lightState = targetState;
-      digitalWrite(RELAY_PIN, lightState ? HIGH : LOW);
-    }
-  }
-
-  // 3. NTPの再同期 (1日1回)
+  // 2. NTPの再同期 (1日1回)
   if (millis() - lastNtpSync > 86400000UL) {
     syncTime();
   }
@@ -309,8 +292,6 @@ void sendStateResponse(WiFiClient& client) {
 
   String json = "{";
   json += "\"time\":\"" + String(timeStr) + "\",";
-  json += "\"light_on\":" + String(lightState ? "true" : "false") + ",";
-  json += "\"light_auto\":" + String(autoLightMode ? "true" : "false") + ",";
   json += "\"pots\":[";
 
   for (int i = 0; i < NUM_POTS; i++) {
@@ -364,17 +345,6 @@ void loop() {
       client.print(html_page); // web_ui.h から配信
 
     } else if (req.indexOf("GET /api/state") != -1) {
-      sendStateResponse(client);
-
-    } else if (req.indexOf("POST /api/light") != -1) {
-      // {"state":true} のような手抜きパース
-      if (body.indexOf("true") != -1) {
-        lightState = true;
-      } else {
-        lightState = false;
-      }
-      autoLightMode = false; // 手動操作されたら自動モード解除
-      digitalWrite(RELAY_PIN, lightState ? HIGH : LOW);
       sendStateResponse(client);
 
     } else if (req.indexOf("POST /api/reset") != -1) {

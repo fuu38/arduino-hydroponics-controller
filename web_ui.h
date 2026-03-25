@@ -122,62 +122,6 @@ const char* html_page = R"=====(
             background-color: rgba(255,255,255,0.1);
         }
 
-        .light-control {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            background-color: var(--surface-color);
-            padding: 20px;
-            border-radius: 16px;
-            margin-bottom: 16px;
-            border: 1px solid #333;
-        }
-
-        .toggle-switch {
-            position: relative;
-            display: inline-block;
-            width: 60px;
-            height: 34px;
-        }
-
-        .toggle-switch input {
-            opacity: 0;
-            width: 0;
-            height: 0;
-        }
-
-        .slider {
-            position: absolute;
-            cursor: pointer;
-            top: 0;
-            left: 0;
-            right: 0;
-            bottom: 0;
-            background-color: #555;
-            transition: .4s;
-            border-radius: 34px;
-        }
-
-        .slider:before {
-            position: absolute;
-            content: "";
-            height: 26px;
-            width: 26px;
-            left: 4px;
-            bottom: 4px;
-            background-color: white;
-            transition: .4s;
-            border-radius: 50%;
-        }
-
-        input:checked + .slider {
-            background-color: var(--primary-color);
-        }
-
-        input:checked + .slider:before {
-            transform: translateX(26px);
-        }
-
         #loading {
             text-align: center;
             padding: 40px;
@@ -200,16 +144,8 @@ const char* html_page = R"=====(
 
     <div id="error-banner">通信エラー: サーバーに接続できません</div>
 
-    <div class="light-control" style="margin-top:20px;">
-        <div>
-            <div class="val-text">栽培ライト</div>
-            <div class="time-display" id="system-time" style="margin-top:4px;">現在時刻: --:--</div>
-            <div class="time-display" id="light-mode" style="margin-top:2px;">--</div>
-        </div>
-        <label class="toggle-switch">
-            <input type="checkbox" id="light-toggle" onchange="toggleLight()">
-            <span class="slider"></span>
-        </label>
+    <div style="text-align: right; margin-bottom: 16px;">
+        <div class="time-display" id="system-time">現在時刻: --:--</div>
     </div>
 
     <div id="pots-container">
@@ -241,29 +177,6 @@ const char* html_page = R"=====(
             // 時間の更新
             document.getElementById('system-time').innerText = "現在時刻: " + (data.time || "--:--");
             
-            // ライトの更新
-            const lightToggle = document.getElementById('light-toggle');
-            if(document.activeElement !== lightToggle) {
-                lightToggle.checked = data.light_on;
-            }
-            
-            let nextActionStr = "";
-            let isDaytime = false;
-            if (data.time) {
-                const parts = data.time.split(':');
-                if (parts.length === 2) {
-                    const hh = parseInt(parts[0], 10);
-                    isDaytime = (hh >= 6 && hh < 18);
-                    nextActionStr = isDaytime ? "18時に消灯" : "翌6時に点灯";
-                }
-            }
-
-            if (data.light_auto) {
-                document.getElementById('light-mode').innerText = `自動制御 (${nextActionStr})`;
-            } else {
-                document.getElementById('light-mode').innerText = `手動操作中 (自動復帰: ${nextActionStr})`;
-            }
-
             // ポットの更新
             const container = document.getElementById('pots-container');
             if(data.pots && data.pots.length > 0) {
@@ -314,23 +227,6 @@ const char* html_page = R"=====(
                 container.innerHTML = html;
             } else {
                 container.innerHTML = '<div id="loading">ポットの設定がありません</div>';
-            }
-        }
-
-        async function toggleLight() {
-            const toggle = document.getElementById('light-toggle');
-            const targetState = toggle.checked;
-            try {
-                const response = await fetch('/api/light', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ state: targetState })
-                });
-                if(!response.ok) toggle.checked = !targetState; // revert on fail
-                fetchState(); // refresh
-            } catch (error) {
-                toggle.checked = !targetState;
-                console.error(error);
             }
         }
 
